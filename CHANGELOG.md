@@ -45,8 +45,8 @@
   `--output-delimiter`) instead of `--delim`.
 - Lines may end in `\r\n` in every mode.
 - Output is buffered, which is faster for large inputs.
-- License metadata is now `MIT` (unchanged license), with valid crates.io
-  categories.
+- License changed from MIT to BSD-3-Clause.
+- Valid crates.io categories and keywords.
 
 ## [0.1.0] - 2024-03-04
 
