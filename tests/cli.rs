@@ -63,8 +63,8 @@ fn stops_quietly_on_broken_pipe() -> Result<()> {
     use std::process::{Command as StdCommand, Stdio};
 
     // Enough output that cutr is still writing when the reader goes away
-    let input = std::env::temp_dir()
-        .join(format!("cutr-{}.tsv", random_string()));
+    let input =
+        std::env::temp_dir().join(format!("cutr-{}.tsv", random_string()));
     {
         let mut file = std::io::BufWriter::new(fs::File::create(&input)?);
         for _ in 0..200_000 {
@@ -464,7 +464,15 @@ fn quotes_on_tsv() -> Result<()> {
 #[test]
 fn quotes_off_csv() -> Result<()> {
     run(
-        &["tests/inputs/books.csv", "-d", ",", "-f", "3", "--quotes", "off"],
+        &[
+            "tests/inputs/books.csv",
+            "-d",
+            ",",
+            "-f",
+            "3",
+            "--quotes",
+            "off",
+        ],
         "tests/expected/books.csv.f3.quotes-off.out",
     )
 }
