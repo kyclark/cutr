@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.3.0] - 2026-12-09
+
+### Added
+
+- Open-ended ranges, as in `cut`: `N-` selects N through the end of the
+  line and `-M` selects 1 through M, for `--fields`, `--bytes`, and
+  `--chars` (e.g., `-f 2-`, `-c -3`, `-f -2,4-`).
+- `-s`/`--only-delimited` skips lines that do not contain the delimiter.
+
+### Changed
+
+- A line without the delimiter is now printed whole, whatever fields are
+  selected, as `cut` does. Previously it was treated as a single field, so
+  `-f 2` printed an empty line for it. Use `-s` to skip such lines.
+- The program is now in `src/lib.rs`, with a thin `src/main.rs`.
+
+### Fixed
+
+- With CSV quoting, a row without any of the selected fields printed `""`
+  instead of an empty line.
+
 ## [0.2.0] - 2026-12-09
 
 ### Fixed
