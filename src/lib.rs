@@ -1,6 +1,6 @@
 use anyhow::{anyhow, bail, Result};
 use clap::{Parser, ValueEnum};
-use csv::{QuoteStyle, ReaderBuilder, WriterBuilder};
+use csv::ReaderBuilder;
 use regex::Regex;
 use std::{
     fs::File,
@@ -40,6 +40,13 @@ pub struct Args {
         hide_possible_values = true
     )]
     quotes: Quotes,
+
+    /// Skip lines without the delimiter (with --fields)
+    ///
+    /// Without this, a line with no delimiter is printed whole, whatever
+    /// fields are selected, as cut does.
+    #[arg(short = 's', long)]
+    only_delimited: bool,
 
     #[command(flatten)]
     extract: ArgsExtract,
@@ -85,6 +92,7 @@ struct Config {
     delimiter: u8,
     output_delimiter: u8,
     quoting: bool,
+    only_delimited: bool,
 }
 
 // --------------------------------------------------
@@ -122,11 +130,18 @@ pub fn run(args: Args) -> Result<ExitCode> {
         unreachable!("Must have --fields, --bytes, or --chars");
     };
 
+    // Checked here rather than with clap's `requires`, which does not see
+    // --fields inside the flattened ArgsExtract group.
+    if args.only_delimited && !matches!(extract, Extract::Fields(_)) {
+        bail!("--only-delimited can only be used with --fields");
+    }
+
     let config = Config {
         extract,
         delimiter,
         output_delimiter,
         quoting,
+        only_delimited: args.only_delimited,
     };
 
     let mut out = io::BufWriter::new(io::stdout().lock());
@@ -176,6 +191,17 @@ fn cut(
                 let line = line?;
                 let fields: Vec<_> =
                     line.split(|&b| b == config.delimiter).collect();
+
+                // A line without the delimiter (including a blank line) is
+                // printed whole or, with -s, skipped.
+                if fields.len() == 1 {
+                    if !config.only_delimited {
+                        out.write_all(&line)?;
+                        out.write_all(b"\n")?;
+                    }
+                    continue;
+                }
+
                 for (i, field) in
                     extract_fields(&fields, field_pos).iter().enumerate()
                 {
@@ -221,19 +247,23 @@ fn cut_csv(
         .flexible(true)
         .from_reader(QuoteCheck::new(file, config.delimiter));
 
-    let mut wtr = WriterBuilder::new()
-        .flexible(true)
-        .delimiter(config.output_delimiter)
-        .quote_style(QuoteStyle::Necessary)
-        .from_writer(out);
-
     // Byte records, so that input need not be valid UTF-8
     for record in reader.byte_records() {
         let record = record?;
         let fields: Vec<_> = record.iter().collect();
-        wtr.write_record(extract_fields(&fields, field_pos))?;
+
+        // A record with no delimiter outside quotes is printed whole or,
+        // with -s, skipped.
+        if fields.len() == 1 {
+            if !config.only_delimited {
+                write_csv_record(out, &fields, config.output_delimiter)?;
+            }
+            continue;
+        }
+
+        let selected = extract_fields(&fields, field_pos);
+        write_csv_record(out, &selected, config.output_delimiter)?;
     }
-    wtr.flush()?;
 
     // The csv crate silently treats everything after an unclosed quote as
     // one field, so report it.
@@ -409,6 +439,39 @@ fn parse_pos(range: String) -> Result<PositionList> {
 }
 
 // --------------------------------------------------
+/// Writes one CSV record, quoting a field only when it contains the
+/// delimiter, a quote, or a line break, and doubling any quotes inside.
+/// Unlike the csv crate's writer, an empty record is an empty line, as
+/// in cut.
+fn write_csv_record(
+    out: &mut impl Write,
+    fields: &[&[u8]],
+    delimiter: u8,
+) -> io::Result<()> {
+    for (i, field) in fields.iter().enumerate() {
+        if i > 0 {
+            out.write_all(&[delimiter])?;
+        }
+        let needs_quotes = field
+            .iter()
+            .any(|&b| b == delimiter || matches!(b, b'"' | b'\n' | b'\r'));
+        if needs_quotes {
+            out.write_all(b"\"")?;
+            for part in field.split_inclusive(|&b| b == b'"') {
+                out.write_all(part)?;
+                if part.last() == Some(&b'"') {
+                    out.write_all(b"\"")?;
+                }
+            }
+            out.write_all(b"\"")?;
+        } else {
+            out.write_all(field)?;
+        }
+    }
+    out.write_all(b"\n")
+}
+
+// --------------------------------------------------
 /// The items at the given positions, in the order given. Positions past
 /// the end are skipped, which also limits open-ended ranges.
 fn select<'a, T>(
@@ -447,7 +510,7 @@ fn extract_chars(line: &str, char_pos: &[Range<usize>]) -> String {
 mod unit_tests {
     use super::{
         extract_bytes, extract_chars, extract_fields, parse_delimiter,
-        parse_pos, select, QuoteCheck,
+        parse_pos, select, write_csv_record, QuoteCheck,
     };
         use pretty_assertions::assert_eq;
     use std::io::Read;
@@ -648,6 +711,25 @@ mod unit_tests {
         let res = parse_pos("15,19-20".to_string());
         assert!(res.is_ok());
         assert_eq!(res.unwrap(), vec![14..15, 18..20]);
+    }
+
+    #[test]
+    fn test_write_csv_record() {
+        let write = |fields: &[&[u8]], delim: u8| -> String {
+            let mut out = vec![];
+            write_csv_record(&mut out, fields, delim).unwrap();
+            String::from_utf8(out).unwrap()
+        };
+        assert_eq!(write(&[], b','), "\n");
+        assert_eq!(write(&[b""], b','), "\n");
+        assert_eq!(write(&[b"a", b"b"], b','), "a,b\n");
+        assert_eq!(write(&[b"a,b", b"c"], b','), "\"a,b\",c\n");
+        assert_eq!(write(&[b"a,b"], b'\t'), "a,b\n");
+        assert_eq!(write(&[b"a\tb"], b'\t'), "\"a\tb\"\n");
+        assert_eq!(write(&[br#"say "hi""#], b','), "\"say \"\"hi\"\"\"\n");
+        assert_eq!(write(&[b"\""], b','), "\"\"\"\"\n");
+        assert_eq!(write(&[b"x\ny"], b','), "\"x\ny\"\n");
+        assert_eq!(write(&[b"x\ry"], b','), "\"x\ry\"\n");
     }
 
     #[test]

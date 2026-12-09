@@ -567,3 +567,47 @@ fn dies_bad_open_range() -> Result<()> {
     dies(&[TSV, "-f", "0-"], r#"illegal list value: "0""#)?;
     dies(&[TSV, "-f", "-0"], r#"illegal list value: "0""#)
 }
+
+// --------------------------------------------------
+// Lines without the delimiter are printed whole, as in cut, or skipped
+// with -s/--only-delimited.
+#[test]
+fn no_delimiter_lines() -> Result<()> {
+    for ext in ["tsv", "csv"] {
+        let delim = if ext == "csv" { "," } else { "\t" };
+        let input = format!("tests/inputs/nodelim.{ext}");
+        for pos in ["1", "3"] {
+            run(
+                &[&input, "-d", delim, "-f", pos],
+                &format!("tests/expected/nodelim.{ext}.f{pos}.out"),
+            )?;
+            run(
+                &[&input, "-d", delim, "-s", "-f", pos],
+                &format!("tests/expected/nodelim.{ext}.f{pos}.s.out"),
+            )?;
+            run(
+                &[&input, "-d", delim, "--only-delimited", "-f", pos],
+                &format!("tests/expected/nodelim.{ext}.f{pos}.s.out"),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn csv_missing_field_is_blank_line() -> Result<()> {
+    // A row without the selected field prints an empty line, not "".
+    run_stdin(&["-d", ",", "-f", "3"], b"a,b,c\nx,y\n", b"c\n\n")
+}
+
+#[test]
+fn dies_only_delimited_without_fields() -> Result<()> {
+    dies(
+        &[TSV, "-s", "-b", "1"],
+        "--only-delimited can only be used with --fields",
+    )?;
+    dies(
+        &[TSV, "-s", "-c", "1"],
+        "--only-delimited can only be used with --fields",
+    )
+}
