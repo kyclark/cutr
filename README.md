@@ -12,8 +12,7 @@ $ cargo install cutr
 
 Or, without a Rust toolchain, download a prebuilt binary for Linux,
 macOS, or Windows from the
-[GitHub releases](https://github.com/kyclark/cutr/releases), from
-version 0.3.1 on.
+[GitHub releases](https://github.com/kyclark/cutr/releases).
 
 ## Synopsis
 
