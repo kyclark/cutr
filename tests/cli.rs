@@ -487,3 +487,42 @@ fn dies_bad_quotes_value() -> Result<()> {
         "invalid value 'maybe' for '--quotes <MODE>'",
     )
 }
+
+// --------------------------------------------------
+fn run_stdin(args: &[&str], input: &[u8], expected: &[u8]) -> Result<()> {
+    Command::cargo_bin(PRG)?
+        .args(args)
+        .write_stdin(input)
+        .assert()
+        .success()
+        .stdout(expected.to_vec());
+    Ok(())
+}
+
+#[test]
+fn keeps_blank_lines() -> Result<()> {
+    run_stdin(&["-f", "2"], b"a\tb\n\nc\td\n", b"b\n\nd\n")
+}
+
+#[test]
+fn not_utf8() -> Result<()> {
+    // Latin-1 "caf\xe9" and "na\xefve"
+    let input = b"caf\xe9\tna\xefve\n";
+    run_stdin(&["-f", "2"], input, b"na\xefve\n")?;
+    run_stdin(&["-b", "1-3"], input, b"caf\n")?;
+    run_stdin(&["-c", "1-4"], input, "caf\u{FFFD}\n".as_bytes())?;
+    run_stdin(&["-d", ",", "-f", "2"], b"caf\xe9,x\xef\n", b"x\xef\n")
+}
+
+#[test]
+fn crlf_line_endings() -> Result<()> {
+    let input = b"a\tb\r\nc\td\r\n";
+    run_stdin(&["-f", "2"], input, b"b\nd\n")?;
+    run_stdin(&["-c", "1"], input, b"a\nc\n")?;
+    run_stdin(&["-d", ",", "-f", "2"], b"a,b\r\nc,d\r\n", b"b\nd\n")
+}
+
+#[test]
+fn no_final_newline() -> Result<()> {
+    run_stdin(&["-f", "2"], b"a\tb", b"b\n")
+}

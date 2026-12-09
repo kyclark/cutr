@@ -1,6 +1,6 @@
 use anyhow::{anyhow, bail, Result};
 use clap::{Parser, ValueEnum};
-use csv::{QuoteStyle, ReaderBuilder, StringRecord, WriterBuilder};
+use csv::{QuoteStyle, ReaderBuilder, WriterBuilder};
 use regex::Regex;
 use std::{
     fs::File,
@@ -175,62 +175,96 @@ fn cut(
     out: &mut impl Write,
 ) -> Result<()> {
     match &config.extract {
+        Extract::Fields(field_pos) if config.quoting => {
+            cut_csv(file, config, field_pos, out)?
+        }
         Extract::Fields(field_pos) => {
-            let mut reader = ReaderBuilder::new()
-                .delimiter(config.delimiter)
-                .has_headers(false)
-                // Allow rows with different numbers of fields, as cut does.
-                .flexible(true)
-                .quoting(config.quoting)
-                .from_reader(QuoteCheck::new(file, config.delimiter));
-
-            if config.quoting {
-                // Write CSV, quoting fields where needed.
-                let mut wtr = WriterBuilder::new()
-                    .flexible(true)
-                    .delimiter(config.output_delimiter)
-                    .quote_style(QuoteStyle::Necessary)
-                    .from_writer(&mut *out);
-
-                for record in reader.records() {
-                    wtr.write_record(extract_fields(&record?, field_pos))?;
-                }
-                wtr.flush()?;
-
-                // The csv crate silently treats everything after an
-                // unclosed quote as one field, so report it.
-                if let Some(line) = reader.get_ref().unclosed_quote() {
-                    bail!("unclosed quote starting on line {line}");
-                }
-            } else {
-                // Write each field exactly as read, like cut. (The csv
-                // writer would print an empty selection as "".)
-                for record in reader.records() {
-                    let record = record?;
-                    let fields = extract_fields(&record, field_pos);
-                    for (i, field) in fields.iter().enumerate() {
-                        if i > 0 {
-                            out.write_all(&[config.output_delimiter])?;
-                        }
-                        out.write_all(field.as_bytes())?;
+            // Without quoting, split each line on the delimiter and write
+            // the fields exactly as read, like cut. This keeps blank lines
+            // and does not require valid UTF-8.
+            for line in lines(file) {
+                let line = line?;
+                let fields: Vec<_> =
+                    line.split(|&b| b == config.delimiter).collect();
+                for (i, field) in
+                    extract_fields(&fields, field_pos).iter().enumerate()
+                {
+                    if i > 0 {
+                        out.write_all(&[config.output_delimiter])?;
                     }
-                    out.write_all(b"\n")?;
+                    out.write_all(field)?;
                 }
+                out.write_all(b"\n")?;
             }
         }
         Extract::Bytes(byte_pos) => {
-            for line in file.lines() {
+            for line in lines(file) {
                 writeln!(out, "{}", extract_bytes(&line?, byte_pos))?;
             }
         }
         Extract::Chars(char_pos) => {
-            for line in file.lines() {
-                writeln!(out, "{}", extract_chars(&line?, char_pos))?;
+            for line in lines(file) {
+                // Invalid UTF-8 becomes U+FFFD rather than an error.
+                let line = line?;
+                let text = String::from_utf8_lossy(&line);
+                writeln!(out, "{}", extract_chars(&text, char_pos))?;
             }
         }
     }
 
     Ok(())
+}
+
+// --------------------------------------------------
+/// --fields with CSV quoting rules: fields may be quoted, and output
+/// fields are quoted where needed.
+fn cut_csv(
+    file: Box<dyn BufRead>,
+    config: &Config,
+    field_pos: &[Range<usize>],
+    out: &mut impl Write,
+) -> Result<()> {
+    let mut reader = ReaderBuilder::new()
+        .delimiter(config.delimiter)
+        .has_headers(false)
+        // Allow rows with different numbers of fields, as cut does.
+        .flexible(true)
+        .from_reader(QuoteCheck::new(file, config.delimiter));
+
+    let mut wtr = WriterBuilder::new()
+        .flexible(true)
+        .delimiter(config.output_delimiter)
+        .quote_style(QuoteStyle::Necessary)
+        .from_writer(out);
+
+    // Byte records, so that input need not be valid UTF-8
+    for record in reader.byte_records() {
+        let record = record?;
+        let fields: Vec<_> = record.iter().collect();
+        wtr.write_record(extract_fields(&fields, field_pos))?;
+    }
+    wtr.flush()?;
+
+    // The csv crate silently treats everything after an unclosed quote as
+    // one field, so report it.
+    if let Some(line) = reader.get_ref().unclosed_quote() {
+        bail!("unclosed quote starting on line {line}");
+    }
+
+    Ok(())
+}
+
+// --------------------------------------------------
+/// The lines of the input as bytes, without the "\n" or "\r\n" ending
+fn lines(file: Box<dyn BufRead>) -> impl Iterator<Item = io::Result<Vec<u8>>> {
+    file.split(b'\n').map(|line| {
+        line.map(|mut line| {
+            if line.last() == Some(&b'\r') {
+                line.pop();
+            }
+            line
+        })
+    })
 }
 
 // --------------------------------------------------
@@ -379,19 +413,18 @@ fn parse_pos(range: String) -> Result<PositionList> {
 
 // --------------------------------------------------
 fn extract_fields<'a>(
-    record: &'a StringRecord,
+    fields: &[&'a [u8]],
     field_pos: &[Range<usize>],
-) -> Vec<&'a str> {
+) -> Vec<&'a [u8]> {
     field_pos
         .iter()
         .cloned()
-        .flat_map(|range| range.filter_map(|i| record.get(i)))
+        .flat_map(|range| range.filter_map(|i| fields.get(i).copied()))
         .collect()
 }
 
 // --------------------------------------------------
-fn extract_bytes(line: &str, byte_pos: &[Range<usize>]) -> String {
-    let bytes = line.as_bytes();
+fn extract_bytes(bytes: &[u8], byte_pos: &[Range<usize>]) -> String {
     let selected: Vec<_> = byte_pos
         .iter()
         .cloned()
@@ -417,8 +450,7 @@ mod unit_tests {
         extract_bytes, extract_chars, extract_fields, parse_delimiter,
         parse_pos, QuoteCheck,
     };
-    use csv::StringRecord;
-    use pretty_assertions::assert_eq;
+        use pretty_assertions::assert_eq;
     use std::io::Read;
 
     fn unclosed_quote(input: &str) -> Option<usize> {
@@ -592,15 +624,22 @@ mod unit_tests {
 
     #[test]
     fn test_extract_fields() {
-        let rec = StringRecord::from(vec!["Captain", "Sham", "12345"]);
-        assert_eq!(extract_fields(&rec, &[0..1]), &["Captain"]);
-        assert_eq!(extract_fields(&rec, &[1..2]), &["Sham"]);
-        assert_eq!(
-            extract_fields(&rec, &[0..1, 2..3]),
-            &["Captain", "12345"]
-        );
-        assert_eq!(extract_fields(&rec, &[0..1, 3..4]), &["Captain"]);
-        assert_eq!(extract_fields(&rec, &[1..2, 0..1]), &["Sham", "Captain"]);
+        let rec: Vec<&[u8]> = vec![b"Captain", b"Sham", b"12345"];
+        let fields = |pos: &[std::ops::Range<usize>]| -> Vec<String> {
+            extract_fields(&rec, pos)
+                .iter()
+                .map(|f| String::from_utf8_lossy(f).into_owned())
+                .collect()
+        };
+        assert_eq!(fields(&[0..1]), &["Captain"]);
+        assert_eq!(fields(&[1..2]), &["Sham"]);
+        assert_eq!(fields(&[0..1, 2..3]), &["Captain", "12345"]);
+        assert_eq!(fields(&[0..1, 3..4]), &["Captain"]);
+        assert_eq!(fields(&[1..2, 0..1]), &["Sham", "Captain"]);
+
+        // Fields need not be valid UTF-8
+        let latin1: Vec<&[u8]> = vec![b"caf\xe9", b"x"];
+        assert_eq!(extract_fields(&latin1, &[0..1]), vec![&b"caf\xe9"[..]]);
     }
 
     #[test]
@@ -618,12 +657,15 @@ mod unit_tests {
 
     #[test]
     fn test_extract_bytes() {
-        assert_eq!(extract_bytes("ábc", &[0..1]), "�".to_string());
-        assert_eq!(extract_bytes("ábc", &[0..2]), "á".to_string());
-        assert_eq!(extract_bytes("ábc", &[0..3]), "áb".to_string());
-        assert_eq!(extract_bytes("ábc", &[0..4]), "ábc".to_string());
-        assert_eq!(extract_bytes("ábc", &[3..4, 2..3]), "cb".to_string());
-        assert_eq!(extract_bytes("ábc", &[0..2, 5..6]), "á".to_string());
+        assert_eq!(extract_bytes("ábc".as_bytes(), &[0..1]), "�".to_string());
+        assert_eq!(extract_bytes("ábc".as_bytes(), &[0..2]), "á".to_string());
+        assert_eq!(extract_bytes("ábc".as_bytes(), &[0..3]), "áb".to_string());
+        assert_eq!(extract_bytes("ábc".as_bytes(), &[0..4]), "ábc".to_string());
+        assert_eq!(extract_bytes("ábc".as_bytes(), &[3..4, 2..3]), "cb".to_string());
+        assert_eq!(extract_bytes("ábc".as_bytes(), &[0..2, 5..6]), "á".to_string());
+
+        // Input need not be valid UTF-8
+        assert_eq!(extract_bytes(b"caf\xe9", &[0..3]), "caf".to_string());
     }
 
     #[test]
