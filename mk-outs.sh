@@ -34,3 +34,20 @@ done
 
 # --quotes off treats a quoted CSV field like cut does
 cut -d , -f 3 tests/inputs/books.csv > "$OUT_DIR/books.csv.f3.quotes-off.out"
+
+# Open-ended ranges
+for POS in 2- -2 -2,3-; do
+    cut -f $POS $TSV > "$OUT_DIR/$(basename $TSV).f${POS}.out"
+    cut -b $POS $TSV > "$OUT_DIR/$(basename $TSV).b${POS}.out"
+    cut -c $POS $TSV > "$OUT_DIR/$(basename $TSV).c${POS}.out"
+done
+
+# Lines without the delimiter, with and without -s
+for EXT in tsv csv; do
+    IN="tests/inputs/nodelim.$EXT"
+    D=$'\t'; [[ $EXT == csv ]] && D=,
+    for POS in 1 3; do
+        cut -d "$D" -f $POS "$IN" > "$OUT_DIR/nodelim.$EXT.f$POS.out"
+        cut -d "$D" -s -f $POS "$IN" > "$OUT_DIR/nodelim.$EXT.f$POS.s.out"
+    done
+done

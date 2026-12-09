@@ -15,6 +15,7 @@ Options:
   -d, --delimiter <DELIMITER>                Field delimiter [default: "\t"]
   -o, --output-delimiter <OUTPUT_DELIMITER>  Output field delimiter [default: the input delimiter]
       --quotes <MODE>                        Quoting for --fields: auto, on, off [default: auto]
+  -s, --only-delimited                       Skip lines without the delimiter (with --fields)
   -f, --fields <FIELDS>                      Selected fields
   -b, --bytes <BYTES>                        Selected bytes
   -c, --chars <CHARS>                        Selected chars
@@ -117,9 +118,30 @@ d"
 
 Use `--quotes on` for tab-delimited files that do quote fields, and `--quotes off` to treat a CSV file the way `cut` would.
 
-## TODO
+## Selections
 
-* The original `cut` tools allow for open selections such as `-3` to indicate the first through third fields or `5-` to indicate the fifth field to the end of the record. This version allows only closed ranges, so I would like to add this feature.
+As with `cut`, a list of fields, bytes, or characters is a comma-separated list of numbers and ranges, counted from 1:
+
+* `3`: the third
+* `2-4`: the second through the fourth
+* `5-`: the fifth through the end of the line
+* `-3`: the first through the third
+
+For example, `-f 1,3-` selects the first field and everything from the third on.
+Selections are printed in the order given, so `-f 3,1` prints the third field before the first.
+
+## Lines without the delimiter
+
+As with `cut`, a line that does not contain the delimiter is printed whole, whatever fields are selected.
+This is handy for headers or comments, but use `-s` (`--only-delimited`) to skip such lines instead:
+
+```
+$ printf '# comment\na\tb\n' | cutr -f 2
+# comment
+b
+$ printf '# comment\na\tb\n' | cutr -s -f 2
+b
+```
 
 ## Author
 
