@@ -53,6 +53,21 @@ this entry is updated.
    the new version, and the GitHub release has four binaries attached.
 6. Check what users get: `cargo install cutr` and `cutr --version`.
 
+## A tag without a GitHub release
+
+`github-release.yml` creates the GitHub release and attaches the
+binaries; `release.yml` runs it for each new tag. For a tag that has no
+GitHub release (v0.1.0 to v0.3.0 were pushed before these workflows),
+run it by hand. It builds from the tag and takes the notes from that
+tag's `CHANGELOG.md`:
+
+```
+gh workflow run github-release.yml -f tag=v0.3.0
+```
+
+It fails if the release already exists; delete that release first to
+remake it.
+
 ## If something goes wrong
 
 - **A version can never be re-uploaded to crates.io**, even if yanked.
