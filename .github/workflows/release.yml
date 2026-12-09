@@ -1,7 +1,13 @@
-# Publishes a release when a vX.Y.Z tag is pushed: checks the version,
-# runs CI, publishes to crates.io, then creates the GitHub release with
-# notes from CHANGELOG.md. Each step runs only if the ones before it
-# succeed, so a failed check or test publishes nothing. See RELEASING.md.
+# Publishes a release when a vX.Y.Z tag is pushed:
+#
+#   1. check that the tag matches Cargo.toml and CHANGELOG.md
+#   2. run CI (ci.yml) on Linux, macOS, and Windows
+#   3. publish to crates.io
+#   4. create the GitHub release (notes from CHANGELOG.md) and attach
+#      prebuilt binaries
+#
+# Each step runs only if the ones before it succeed, so a failed check
+# or test publishes nothing. See RELEASING.md.
 name: Release
 
 on:
@@ -58,4 +64,34 @@ jobs:
           # Release notes come from the matching version heading in
           # CHANGELOG.md.
           changelog: CHANGELOG.md
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+  binaries:
+    needs: github-release
+    permissions:
+      contents: write
+    strategy:
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+          - target: x86_64-apple-darwin
+            os: macos-latest
+          - target: aarch64-apple-darwin
+            os: macos-latest
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: taiki-e/upload-rust-binary-action@v1
+        with:
+          bin: cutr
+          # Always set the target so macos-latest (ARM) builds the
+          # architecture named in the matrix.
+          target: ${{ matrix.target }}
+          # .tar.gz for Linux and macOS, .zip for Windows
+          tar: unix
+          zip: windows
+          locked: true
           token: ${{ secrets.GITHUB_TOKEN }}

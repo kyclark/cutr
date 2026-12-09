@@ -45,7 +45,8 @@ against `cut` on the files in `tests/inputs/`, for `-f`, `-b`, and `-c`.
 ## Releases
 
 Read `RELEASING.md` before changing the version, tags, or
-`.github/workflows/`. Pushing a `vX.Y.Z` tag publishes to crates.io
-through `release.yml`. Do not push tags or run `cargo publish` without
+`.github/workflows/`. Pushing a `vX.Y.Z` tag runs `release.yml`, which
+publishes to crates.io and creates the GitHub release with binaries.
+Do not push tags or run `cargo publish` without
 the user's explicit go-ahead: crates.io never allows a version to be
 re-uploaded.
