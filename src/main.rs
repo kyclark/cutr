@@ -52,19 +52,20 @@ enum Quotes {
     Off,
 }
 
+// allow_hyphen_values lets a list start with "-", as in "-f -3".
 #[derive(Debug, clap::Args)]
 #[group(required = true, multiple = false)]
 struct ArgsExtract {
     /// Selected fields
-    #[arg(short, long, value_name = "FIELDS")]
+    #[arg(short, long, value_name = "FIELDS", allow_hyphen_values = true)]
     fields: Option<String>,
 
     /// Selected bytes
-    #[arg(short, long, value_name = "BYTES")]
+    #[arg(short, long, value_name = "BYTES", allow_hyphen_values = true)]
     bytes: Option<String>,
 
     /// Selected chars
-    #[arg(short, long, value_name = "CHARS")]
+    #[arg(short, long, value_name = "CHARS", allow_hyphen_values = true)]
     chars: Option<String>,
 }
 
@@ -383,24 +384,35 @@ fn parse_index(input: &str) -> Result<usize> {
 }
 
 // --------------------------------------------------
+// Parse a list of positions such as "1,3-5,7-". Like cut, "N-" means N
+// through the end and "-M" means 1 through M. An open end is stored as
+// usize::MAX, so users of the ranges must limit them to the input's
+// length (see `select`).
 fn parse_pos(range: String) -> Result<PositionList> {
-    let range_re = Regex::new(r"^(\d+)-(\d+)$").unwrap();
+    let range_re = Regex::new(r"^(\d*)-(\d*)$").unwrap();
     range
         .split(',')
         .map(|val| {
             parse_index(val).map(|n| n..n + 1).or_else(|e| {
                 range_re.captures(val).ok_or(e).and_then(|captures| {
-                    let n1 = parse_index(&captures[1])?;
-                    let n2 = parse_index(&captures[2])?;
-                    if n1 >= n2 {
-                        bail!(
-                            "First number in range ({}) \
-                            must be lower than second number ({})",
-                            n1 + 1,
-                            n2 + 1
-                        );
+                    match (&captures[1], &captures[2]) {
+                        ("", "") => Err(anyhow!(r#"illegal list value: "{val}""#)),
+                        (start, "") => Ok(parse_index(start)?..usize::MAX),
+                        ("", end) => Ok(0..parse_index(end)? + 1),
+                        (start, end) => {
+                            let n1 = parse_index(start)?;
+                            let n2 = parse_index(end)?;
+                            if n1 >= n2 {
+                                bail!(
+                                    "First number in range ({}) \
+                                    must be lower than second number ({})",
+                                    n1 + 1,
+                                    n2 + 1
+                                );
+                            }
+                            Ok(n1..n2 + 1)
+                        }
                     }
-                    Ok(n1..n2 + 1)
                 })
             })
         })
@@ -408,35 +420,36 @@ fn parse_pos(range: String) -> Result<PositionList> {
 }
 
 // --------------------------------------------------
+/// The items at the given positions, in the order given. Positions past
+/// the end are skipped, which also limits open-ended ranges.
+fn select<'a, T>(
+    items: &'a [T],
+    positions: &'a [Range<usize>],
+) -> impl Iterator<Item = &'a T> {
+    let len = items.len();
+    positions
+        .iter()
+        .flat_map(move |range| &items[range.start.min(len)..range.end.min(len)])
+}
+
+// --------------------------------------------------
 fn extract_fields<'a>(
     fields: &[&'a [u8]],
     field_pos: &[Range<usize>],
 ) -> Vec<&'a [u8]> {
-    field_pos
-        .iter()
-        .cloned()
-        .flat_map(|range| range.filter_map(|i| fields.get(i).copied()))
-        .collect()
+    select(fields, field_pos).copied().collect()
 }
 
 // --------------------------------------------------
 fn extract_bytes(bytes: &[u8], byte_pos: &[Range<usize>]) -> String {
-    let selected: Vec<_> = byte_pos
-        .iter()
-        .cloned()
-        .flat_map(|range| range.filter_map(|i| bytes.get(i)).copied())
-        .collect();
+    let selected: Vec<u8> = select(bytes, byte_pos).copied().collect();
     String::from_utf8_lossy(&selected).into_owned()
 }
 
 // --------------------------------------------------
 fn extract_chars(line: &str, char_pos: &[Range<usize>]) -> String {
-    let chars: Vec<_> = line.chars().collect();
-    char_pos
-        .iter()
-        .cloned()
-        .flat_map(|range| range.filter_map(|i| chars.get(i)))
-        .collect()
+    let chars: Vec<char> = line.chars().collect();
+    select(&chars, char_pos).collect()
 }
 
 // --------------------------------------------------
@@ -445,7 +458,7 @@ fn extract_chars(line: &str, char_pos: &[Range<usize>]) -> String {
 mod unit_tests {
     use super::{
         extract_bytes, extract_chars, extract_fields, parse_delimiter,
-        parse_pos, QuoteCheck,
+        parse_pos, select, QuoteCheck,
     };
         use pretty_assertions::assert_eq;
     use std::io::Read;
@@ -554,14 +567,27 @@ mod unit_tests {
         // Wonky ranges
         let res = parse_pos("-".to_string());
         assert!(res.is_err());
+        assert_eq!(
+            res.unwrap_err().to_string(),
+            r#"illegal list value: "-""#
+        );
+
+        let res = parse_pos("0-".to_string());
+        assert!(res.is_err());
+
+        let res = parse_pos("-0".to_string());
+        assert!(res.is_err());
+
+        let res = parse_pos("+1-".to_string());
+        assert!(res.is_err());
+
+        let res = parse_pos("--1".to_string());
+        assert!(res.is_err());
 
         let res = parse_pos(",".to_string());
         assert!(res.is_err());
 
         let res = parse_pos("1,".to_string());
-        assert!(res.is_err());
-
-        let res = parse_pos("1-".to_string());
         assert!(res.is_err());
 
         let res = parse_pos("1-1-1".to_string());
@@ -586,6 +612,22 @@ mod unit_tests {
         );
 
         // All the following are acceptable
+        // Open-ended ranges: "N-" is N to the end, "-M" is 1 through M
+        let res = parse_pos("1-".to_string());
+        assert_eq!(res.unwrap(), vec![0..usize::MAX]);
+
+        let res = parse_pos("3-".to_string());
+        assert_eq!(res.unwrap(), vec![2..usize::MAX]);
+
+        let res = parse_pos("-3".to_string());
+        assert_eq!(res.unwrap(), vec![0..3]);
+
+        let res = parse_pos("-1".to_string());
+        assert_eq!(res.unwrap(), vec![0..1]);
+
+        let res = parse_pos("-2,4-".to_string());
+        assert_eq!(res.unwrap(), vec![0..2, 3..usize::MAX]);
+
         let res = parse_pos("1".to_string());
         assert!(res.is_ok());
         assert_eq!(res.unwrap(), vec![0..1]);
@@ -617,6 +659,21 @@ mod unit_tests {
         let res = parse_pos("15,19-20".to_string());
         assert!(res.is_ok());
         assert_eq!(res.unwrap(), vec![14..15, 18..20]);
+    }
+
+    #[test]
+    fn test_select() {
+        let items = ['a', 'b', 'c'];
+        let sel = |pos: &[std::ops::Range<usize>]| -> String {
+            select(&items, pos).collect()
+        };
+        assert_eq!(sel(&[0..1]), "a");
+        assert_eq!(sel(&[1..usize::MAX]), "bc");
+        assert_eq!(sel(&[0..usize::MAX]), "abc");
+        assert_eq!(sel(&[5..usize::MAX]), "");
+        assert_eq!(sel(&[2..3, 0..2]), "cab");
+        assert_eq!(sel(&[2..9]), "c");
+        assert_eq!(sel(&[]), "");
     }
 
     #[test]
