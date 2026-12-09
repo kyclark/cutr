@@ -32,13 +32,65 @@ fn gen_bad_file() -> String {
 // --------------------------------------------------
 #[test]
 fn skips_bad_file() -> Result<()> {
+    // The other files are still processed, but the exit status is failure.
     let bad = gen_bad_file();
     let expected = format!("{bad}: .* [(]os error 2[)]");
     Command::cargo_bin(PRG)?
         .args(["-f", "1", CSV, &bad, TSV])
         .assert()
-        .success()
+        .failure()
+        .stdout(predicate::str::ends_with("Les Misérables\n"))
         .stderr(predicate::str::is_match(expected)?);
+    Ok(())
+}
+
+// --------------------------------------------------
+#[test]
+fn skips_directory() -> Result<()> {
+    Command::cargo_bin(PRG)?
+        .args(["-f", "1", "tests", TSV])
+        .assert()
+        .failure()
+        .stdout(predicate::str::ends_with("Les Misérables\n"))
+        .stderr(predicate::str::starts_with("tests: "));
+    Ok(())
+}
+
+// --------------------------------------------------
+#[test]
+fn stops_quietly_on_broken_pipe() -> Result<()> {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::{Command as StdCommand, Stdio};
+
+    // Enough output that cutr is still writing when the reader goes away
+    let input = std::env::temp_dir()
+        .join(format!("cutr-{}.tsv", random_string()));
+    {
+        let mut file = std::io::BufWriter::new(fs::File::create(&input)?);
+        for _ in 0..200_000 {
+            writeln!(file, "abcdef\tghi")?;
+        }
+    }
+
+    for args in [["-f", "1"], ["-b", "1"], ["-c", "1"]] {
+        let mut child = StdCommand::new(assert_cmd::cargo::cargo_bin(PRG))
+            .args(args)
+            .arg(&input)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+
+        let mut first = String::new();
+        BufReader::new(child.stdout.take().unwrap()).read_line(&mut first)?;
+        // The pipe's read end is dropped here, like `| head -1`.
+
+        let output = child.wait_with_output()?;
+        assert!(output.status.success(), "{args:?}: {:?}", output.status);
+        assert_eq!(String::from_utf8_lossy(&output.stderr), "", "{args:?}");
+        assert!(!first.is_empty());
+    }
+
+    fs::remove_file(&input)?;
     Ok(())
 }
 

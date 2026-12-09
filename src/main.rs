@@ -7,6 +7,7 @@ use std::{
     io::{self, BufRead, BufReader, Read, Write},
     num::NonZeroUsize,
     ops::Range,
+    process::ExitCode,
 };
 
 #[derive(Debug, Parser)]
@@ -76,16 +77,32 @@ enum Extract {
     Chars(PositionList),
 }
 
+/// Settings shared by every input file
+#[derive(Debug)]
+struct Config {
+    extract: Extract,
+    delimiter: u8,
+    output_delimiter: u8,
+    quoting: bool,
+}
+
 // --------------------------------------------------
-fn main() {
-    if let Err(e) = run(Args::parse()) {
-        eprintln!("{e}");
-        std::process::exit(1);
+fn main() -> ExitCode {
+    match run(Args::parse()) {
+        Ok(code) => code,
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
     }
 }
 
 // --------------------------------------------------
-fn run(args: Args) -> Result<()> {
+/// Processes every file, reporting each file's errors and continuing with
+/// the next. Returns failure if any file could not be read. Errors that
+/// apply to every file (e.g., a bad --fields list) are returned as `Err`
+/// before any file is read.
+fn run(args: Args) -> Result<ExitCode> {
     let delimiter = parse_delimiter(args.delimiter)?;
     let output_delimiter = args
         .output_delimiter
@@ -115,77 +132,117 @@ fn run(args: Args) -> Result<()> {
         unreachable!("Must have --fields, --bytes, or --chars");
     };
 
+    let config = Config {
+        extract,
+        delimiter,
+        output_delimiter,
+        quoting,
+    };
+
+    let mut out = io::BufWriter::new(io::stdout().lock());
+    let mut had_error = false;
+
     for filename in &args.files {
-        match open(filename) {
-            Err(err) => eprintln!("{filename}: {err}"),
-            Ok(file) => match &extract {
-                Extract::Fields(field_pos) => {
-                    let mut reader = ReaderBuilder::new()
-                        .delimiter(delimiter)
-                        .has_headers(false)
-                        // Allow rows with different numbers of fields,
-                        // as cut does.
-                        .flexible(true)
-                        .quoting(quoting)
-                        .from_reader(QuoteCheck::new(file, delimiter));
+        let result = open(filename)
+            .and_then(|file| cut(file, &config, &mut out))
+            // Flush before reporting an error so that stdout and stderr
+            // appear in order.
+            .and_then(|_| out.flush().map_err(From::from));
 
-                    if quoting {
-                        // Write CSV, quoting fields where needed.
-                        let mut wtr = WriterBuilder::new()
-                            .flexible(true)
-                            .delimiter(output_delimiter)
-                            .quote_style(QuoteStyle::Necessary)
-                            .from_writer(io::stdout());
+        if let Err(e) = result {
+            // The reader went away (e.g., piped into `head`): stop quietly.
+            if is_broken_pipe(&e) {
+                return Ok(ExitCode::SUCCESS);
+            }
+            let _ = out.flush();
+            eprintln!("{filename}: {e}");
+            had_error = true;
+        }
+    }
 
-                        for record in reader.records() {
-                            wtr.write_record(extract_fields(
-                                &record?, field_pos,
-                            ))?;
-                        }
-                        wtr.flush()?;
+    Ok(if had_error {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    })
+}
 
-                        // The csv crate silently treats everything after
-                        // an unclosed quote as one field, so report it.
-                        if let Some(line) = reader.get_ref().unclosed_quote()
-                        {
-                            bail!(
-                                "{filename}: unclosed quote starting \
-                                on line {line}"
-                            );
+// --------------------------------------------------
+/// Writes the selected parts of one input to `out`.
+fn cut(
+    file: Box<dyn BufRead>,
+    config: &Config,
+    out: &mut impl Write,
+) -> Result<()> {
+    match &config.extract {
+        Extract::Fields(field_pos) => {
+            let mut reader = ReaderBuilder::new()
+                .delimiter(config.delimiter)
+                .has_headers(false)
+                // Allow rows with different numbers of fields, as cut does.
+                .flexible(true)
+                .quoting(config.quoting)
+                .from_reader(QuoteCheck::new(file, config.delimiter));
+
+            if config.quoting {
+                // Write CSV, quoting fields where needed.
+                let mut wtr = WriterBuilder::new()
+                    .flexible(true)
+                    .delimiter(config.output_delimiter)
+                    .quote_style(QuoteStyle::Necessary)
+                    .from_writer(&mut *out);
+
+                for record in reader.records() {
+                    wtr.write_record(extract_fields(&record?, field_pos))?;
+                }
+                wtr.flush()?;
+
+                // The csv crate silently treats everything after an
+                // unclosed quote as one field, so report it.
+                if let Some(line) = reader.get_ref().unclosed_quote() {
+                    bail!("unclosed quote starting on line {line}");
+                }
+            } else {
+                // Write each field exactly as read, like cut. (The csv
+                // writer would print an empty selection as "".)
+                for record in reader.records() {
+                    let record = record?;
+                    let fields = extract_fields(&record, field_pos);
+                    for (i, field) in fields.iter().enumerate() {
+                        if i > 0 {
+                            out.write_all(&[config.output_delimiter])?;
                         }
-                    } else {
-                        // Write each field exactly as read, like cut. (The
-                        // csv writer would print an empty selection as "".)
-                        let mut out = io::BufWriter::new(io::stdout().lock());
-                        for record in reader.records() {
-                            let record = record?;
-                            let fields = extract_fields(&record, field_pos);
-                            for (i, field) in fields.iter().enumerate() {
-                                if i > 0 {
-                                    out.write_all(&[output_delimiter])?;
-                                }
-                                out.write_all(field.as_bytes())?;
-                            }
-                            out.write_all(b"\n")?;
-                        }
-                        out.flush()?;
+                        out.write_all(field.as_bytes())?;
                     }
+                    out.write_all(b"\n")?;
                 }
-                Extract::Bytes(byte_pos) => {
-                    for line in file.lines() {
-                        println!("{}", extract_bytes(&line?, byte_pos));
-                    }
-                }
-                Extract::Chars(char_pos) => {
-                    for line in file.lines() {
-                        println!("{}", extract_chars(&line?, char_pos));
-                    }
-                }
-            },
+            }
+        }
+        Extract::Bytes(byte_pos) => {
+            for line in file.lines() {
+                writeln!(out, "{}", extract_bytes(&line?, byte_pos))?;
+            }
+        }
+        Extract::Chars(char_pos) => {
+            for line in file.lines() {
+                writeln!(out, "{}", extract_chars(&line?, char_pos))?;
+            }
         }
     }
 
     Ok(())
+}
+
+// --------------------------------------------------
+/// Whether an error, possibly wrapped by the csv crate, is a broken pipe.
+fn is_broken_pipe(err: &anyhow::Error) -> bool {
+    let io_err = err.downcast_ref::<io::Error>().or_else(|| {
+        err.downcast_ref::<csv::Error>().and_then(|e| match e.kind() {
+            csv::ErrorKind::Io(io_err) => Some(io_err),
+            _ => None,
+        })
+    });
+    io_err.is_some_and(|e| e.kind() == io::ErrorKind::BrokenPipe)
 }
 
 // --------------------------------------------------
