@@ -118,13 +118,9 @@ pub fn run(args: Args) -> Result<ExitCode> {
         args.extract.fields.map(parse_pos).transpose()?
     {
         Extract::Fields(fields)
-    } else if let Some(bytes) =
-        args.extract.bytes.map(parse_pos).transpose()?
-    {
+    } else if let Some(bytes) = args.extract.bytes.map(parse_pos).transpose()? {
         Extract::Bytes(bytes)
-    } else if let Some(chars) =
-        args.extract.chars.map(parse_pos).transpose()?
-    {
+    } else if let Some(chars) = args.extract.chars.map(parse_pos).transpose()? {
         Extract::Chars(chars)
     } else {
         unreachable!("Must have --fields, --bytes, or --chars");
@@ -291,10 +287,11 @@ fn lines(file: Box<dyn BufRead>) -> impl Iterator<Item = io::Result<Vec<u8>>> {
 /// Whether an error, possibly wrapped by the csv crate, is a broken pipe.
 fn is_broken_pipe(err: &anyhow::Error) -> bool {
     let io_err = err.downcast_ref::<io::Error>().or_else(|| {
-        err.downcast_ref::<csv::Error>().and_then(|e| match e.kind() {
-            csv::ErrorKind::Io(io_err) => Some(io_err),
-            _ => None,
-        })
+        err.downcast_ref::<csv::Error>()
+            .and_then(|e| match e.kind() {
+                csv::ErrorKind::Io(io_err) => Some(io_err),
+                _ => None,
+            })
     });
     io_err.is_some_and(|e| e.kind() == io::ErrorKind::BrokenPipe)
 }
@@ -415,7 +412,9 @@ fn parse_pos(range: String) -> Result<PositionList> {
             parse_index(val).map(|n| n..n + 1).or_else(|e| {
                 range_re.captures(val).ok_or(e).and_then(|captures| {
                     match (&captures[1], &captures[2]) {
-                        ("", "") => Err(anyhow!(r#"illegal list value: "{val}""#)),
+                        ("", "") => {
+                            Err(anyhow!(r#"illegal list value: "{val}""#))
+                        }
                         (start, "") => Ok(parse_index(start)?..usize::MAX),
                         ("", end) => Ok(0..parse_index(end)? + 1),
                         (start, end) => {
@@ -512,7 +511,7 @@ mod unit_tests {
         extract_bytes, extract_chars, extract_fields, parse_delimiter,
         parse_pos, select, write_csv_record, QuoteCheck,
     };
-        use pretty_assertions::assert_eq;
+    use pretty_assertions::assert_eq;
     use std::io::Read;
 
     fn unclosed_quote(input: &str) -> Option<usize> {
@@ -553,25 +552,16 @@ mod unit_tests {
         // Zero is an error
         let res = parse_pos("0".to_string());
         assert!(res.is_err());
-        assert_eq!(
-            res.unwrap_err().to_string(),
-            r#"illegal list value: "0""#
-        );
+        assert_eq!(res.unwrap_err().to_string(), r#"illegal list value: "0""#);
 
         let res = parse_pos("0-1".to_string());
         assert!(res.is_err());
-        assert_eq!(
-            res.unwrap_err().to_string(),
-            r#"illegal list value: "0""#
-        );
+        assert_eq!(res.unwrap_err().to_string(), r#"illegal list value: "0""#);
 
         // A leading "+" is an error
         let res = parse_pos("+1".to_string());
         assert!(res.is_err());
-        assert_eq!(
-            res.unwrap_err().to_string(),
-            r#"illegal list value: "+1""#,
-        );
+        assert_eq!(res.unwrap_err().to_string(), r#"illegal list value: "+1""#,);
 
         let res = parse_pos("+1-2".to_string());
         assert!(res.is_err());
@@ -590,17 +580,11 @@ mod unit_tests {
         // Any non-number is an error
         let res = parse_pos("a".to_string());
         assert!(res.is_err());
-        assert_eq!(
-            res.unwrap_err().to_string(),
-            r#"illegal list value: "a""#
-        );
+        assert_eq!(res.unwrap_err().to_string(), r#"illegal list value: "a""#);
 
         let res = parse_pos("1,a".to_string());
         assert!(res.is_err());
-        assert_eq!(
-            res.unwrap_err().to_string(),
-            r#"illegal list value: "a""#
-        );
+        assert_eq!(res.unwrap_err().to_string(), r#"illegal list value: "a""#);
 
         let res = parse_pos("1-a".to_string());
         assert!(res.is_err());
@@ -619,10 +603,7 @@ mod unit_tests {
         // Wonky ranges
         let res = parse_pos("-".to_string());
         assert!(res.is_err());
-        assert_eq!(
-            res.unwrap_err().to_string(),
-            r#"illegal list value: "-""#
-        );
+        assert_eq!(res.unwrap_err().to_string(), r#"illegal list value: "-""#);
 
         let res = parse_pos("0-".to_string());
         assert!(res.is_err());
@@ -774,10 +755,7 @@ mod unit_tests {
         assert_eq!(extract_chars("ábc", &[0..1, 2..3]), "ác".to_string());
         assert_eq!(extract_chars("ábc", &[0..3]), "ábc".to_string());
         assert_eq!(extract_chars("ábc", &[2..3, 1..2]), "cb".to_string());
-        assert_eq!(
-            extract_chars("ábc", &[0..1, 1..2, 4..5]),
-            "áb".to_string()
-        );
+        assert_eq!(extract_chars("ábc", &[0..1, 1..2, 4..5]), "áb".to_string());
     }
 
     #[test]
@@ -786,8 +764,14 @@ mod unit_tests {
         assert_eq!(extract_bytes("ábc".as_bytes(), &[0..2]), "á".to_string());
         assert_eq!(extract_bytes("ábc".as_bytes(), &[0..3]), "áb".to_string());
         assert_eq!(extract_bytes("ábc".as_bytes(), &[0..4]), "ábc".to_string());
-        assert_eq!(extract_bytes("ábc".as_bytes(), &[3..4, 2..3]), "cb".to_string());
-        assert_eq!(extract_bytes("ábc".as_bytes(), &[0..2, 5..6]), "á".to_string());
+        assert_eq!(
+            extract_bytes("ábc".as_bytes(), &[3..4, 2..3]),
+            "cb".to_string()
+        );
+        assert_eq!(
+            extract_bytes("ábc".as_bytes(), &[0..2, 5..6]),
+            "á".to_string()
+        );
 
         // Input need not be valid UTF-8
         assert_eq!(extract_bytes(b"caf\xe9", &[0..3]), "caf".to_string());

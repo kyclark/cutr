@@ -1,4 +1,5 @@
-# Tests, lints, and installs cutr with the latest stable Rust.
+# Checks formatting, then tests, lints, and installs cutr with the latest
+# stable Rust.
 #
 # The monthly run catches breakage that comes from new compiler releases
 # rather than from changes here; that is how cutr 0.1.0 stopped
@@ -11,6 +12,8 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  # release.yml runs this before publishing.
+  workflow_call:
   schedule:
     - cron: "0 12 1 * *"
 
@@ -21,6 +24,16 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  fmt:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Format
+        run: cargo fmt --check
+
   test:
     strategy:
       fail-fast: false
