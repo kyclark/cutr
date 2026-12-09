@@ -1,0 +1,80 @@
+# Creates the GitHub release for a tag, with notes from that tag's
+# CHANGELOG.md, and attaches prebuilt binaries for Linux (x86_64), macOS
+# (Intel and Apple Silicon), and Windows (x86_64), built from the tag.
+#
+# release.yml calls this after publishing to crates.io. Run it by hand
+# for a tag that has no GitHub release yet, such as one pushed before
+# this workflow existed:
+#
+#   gh workflow run github-release.yml -f tag=v0.3.0
+#
+# It fails if the release already exists. See RELEASING.md.
+name: GitHub release
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: The tag to release, e.g. v0.3.0
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The tag to release, e.g. v0.3.0
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  create:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+      - uses: taiki-e/create-gh-release-action@v1
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          prefix: "v"
+          # Release notes come from the matching version heading in
+          # CHANGELOG.md.
+          changelog: CHANGELOG.md
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+  binaries:
+    needs: create
+    permissions:
+      contents: write
+    strategy:
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+          - target: x86_64-apple-darwin
+            os: macos-latest
+          - target: aarch64-apple-darwin
+            os: macos-latest
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+      - uses: taiki-e/upload-rust-binary-action@v1
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          bin: cutr
+          # Always set the target so macos-latest (ARM) builds the
+          # architecture named in the matrix.
+          target: ${{ matrix.target }}
+          # .tar.gz for Linux and macOS, .zip for Windows
+          tar: unix
+          zip: windows
+          locked: true
+          token: ${{ secrets.GITHUB_TOKEN }}
