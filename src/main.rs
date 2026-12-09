@@ -22,7 +22,7 @@ struct Args {
     #[arg(short, long, value_name = "DELIMITER", default_value = "\t")]
     delimiter: String,
 
-    /// Field delimiter
+    /// Output field delimiter [default: the input delimiter]
     #[arg(short, long, value_name = "OUTPUT_DELIMITER")]
     output_delimiter: Option<String>,
 
@@ -103,10 +103,10 @@ fn main() -> ExitCode {
 /// apply to every file (e.g., a bad --fields list) are returned as `Err`
 /// before any file is read.
 fn run(args: Args) -> Result<ExitCode> {
-    let delimiter = parse_delimiter(args.delimiter)?;
+    let delimiter = parse_delimiter("--delimiter", &args.delimiter)?;
     let output_delimiter = args
         .output_delimiter
-        .map(parse_delimiter)
+        .map(|val| parse_delimiter("--output-delimiter", &val))
         .transpose()?
         .unwrap_or(delimiter);
 
@@ -350,12 +350,11 @@ impl<R: Read> Read for QuoteCheck<R> {
 }
 
 // --------------------------------------------------
-fn parse_delimiter(delimiter: String) -> Result<u8> {
-    let delim_bytes = delimiter.as_bytes();
-    if delim_bytes.len() != 1 {
-        bail!(r#"--delim "{delimiter}" must be a single byte"#);
+fn parse_delimiter(option: &str, delimiter: &str) -> Result<u8> {
+    match delimiter.as_bytes() {
+        [byte] => Ok(*byte),
+        _ => bail!(r#"{option} "{delimiter}" must be a single byte"#),
     }
-    Ok(*delim_bytes.first().unwrap())
 }
 
 // --------------------------------------------------
@@ -374,15 +373,13 @@ fn open(filename: &str) -> Result<Box<dyn BufRead>> {
 // one less than the number represented by the original input.
 fn parse_index(input: &str) -> Result<usize> {
     let value_error = || anyhow!(r#"illegal list value: "{input}""#);
+    if input.starts_with('+') {
+        return Err(value_error());
+    }
     input
-        .starts_with('+')
-        .then(|| Err(value_error()))
-        .unwrap_or_else(|| {
-            input
-                .parse::<NonZeroUsize>()
-                .map(|n| usize::from(n) - 1)
-                .map_err(|_| value_error())
-        })
+        .parse::<NonZeroUsize>()
+        .map(|n| usize::from(n) - 1)
+        .map_err(|_| value_error())
 }
 
 // --------------------------------------------------
@@ -407,8 +404,7 @@ fn parse_pos(range: String) -> Result<PositionList> {
                 })
             })
         })
-        .collect::<Result<_, _>>()
-        .map_err(From::from)
+        .collect()
 }
 
 // --------------------------------------------------
@@ -445,6 +441,7 @@ fn extract_chars(line: &str, char_pos: &[Range<usize>]) -> String {
 
 // --------------------------------------------------
 #[cfg(test)]
+#[allow(clippy::single_range_in_vec_init)]
 mod unit_tests {
     use super::{
         extract_bytes, extract_chars, extract_fields, parse_delimiter,
@@ -670,17 +667,21 @@ mod unit_tests {
 
     #[test]
     fn test_parse_delimiter() {
-        let res = parse_delimiter("".to_string());
+        let res = parse_delimiter("-d", "");
         assert!(res.is_err());
 
-        let res = parse_delimiter(",,".to_string());
+        let res = parse_delimiter("-d", ",,");
         assert!(res.is_err());
+        assert_eq!(
+            res.unwrap_err().to_string(),
+            r#"-d ",," must be a single byte"#
+        );
 
-        let res = parse_delimiter(",".to_string());
+        let res = parse_delimiter("-d", ",");
         assert!(res.is_ok());
         assert_eq!(res.unwrap(), b',');
 
-        let res = parse_delimiter("\t".to_string());
+        let res = parse_delimiter("-d", "\t");
         assert!(res.is_ok());
         assert_eq!(res.unwrap(), b'\t');
     }

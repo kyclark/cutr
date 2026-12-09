@@ -13,7 +13,7 @@ Arguments:
 
 Options:
   -d, --delimiter <DELIMITER>                Field delimiter [default: "\t"]
-  -o, --output-delimiter <OUTPUT_DELIMITER>  Field delimiter
+  -o, --output-delimiter <OUTPUT_DELIMITER>  Output field delimiter [default: the input delimiter]
       --quotes <MODE>                        Quoting for --fields: auto, on, off [default: auto]
   -f, --fields <FIELDS>                      Selected fields
   -b, --bytes <BYTES>                        Selected bytes

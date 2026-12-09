@@ -120,7 +120,7 @@ fn dies_bad_digit_field() -> Result<()> {
     let bad = random_string();
     dies(
         &[CSV, "-f", &bad],
-        &format!(r#"illegal list value: "{}""#, &bad),
+        &format!(r#"illegal list value: "{bad}""#),
     )
 }
 
@@ -130,7 +130,7 @@ fn dies_bad_digit_bytes() -> Result<()> {
     let bad = random_string();
     dies(
         &[CSV, "-b", &bad],
-        &format!(r#"illegal list value: "{}""#, &bad),
+        &format!(r#"illegal list value: "{bad}""#),
     )
 }
 
@@ -140,7 +140,7 @@ fn dies_bad_digit_chars() -> Result<()> {
     let bad = random_string();
     dies(
         &[CSV, "-c", &bad],
-        &format!(r#"illegal list value: "{}""#, &bad),
+        &format!(r#"illegal list value: "{bad}""#),
     )
 }
 
@@ -149,7 +149,7 @@ fn dies_bad_digit_chars() -> Result<()> {
 fn dies_empty_delimiter() -> Result<()> {
     dies(
         &[CSV, "-f", "1", "-d", ""],
-        r#"--delim "" must be a single byte"#,
+        r#"--delimiter "" must be a single byte"#,
     )
 }
 
@@ -158,7 +158,16 @@ fn dies_empty_delimiter() -> Result<()> {
 fn dies_bad_delimiter() -> Result<()> {
     dies(
         &[CSV, "-f", "1", "-d", ",,"],
-        r#"--delim ",," must be a single byte"#,
+        r#"--delimiter ",," must be a single byte"#,
+    )
+}
+
+// --------------------------------------------------
+#[test]
+fn dies_bad_output_delimiter() -> Result<()> {
+    dies(
+        &[CSV, "-f", "1", "-o", ",,"],
+        r#"--output-delimiter ",," must be a single byte"#,
     )
 }
 
