@@ -12,6 +12,8 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  # release.yml runs this before publishing.
+  workflow_call:
   schedule:
     - cron: "0 12 1 * *"
 
