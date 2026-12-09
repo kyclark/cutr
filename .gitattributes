@@ -1,0 +1,4 @@
+# Test data must be checked out byte for byte. Otherwise git on Windows
+# converts line endings to \r\n, and the expected outputs no longer match.
+tests/inputs/** -text
+tests/expected/** -text
