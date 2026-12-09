@@ -349,3 +349,89 @@ fn output_delimiter() -> Result<()> {
         "tests/expected/output_delimiter.csv",
     )
 }
+
+// --------------------------------------------------
+// With a tab delimiter, "--quotes auto" means quotes are ordinary
+// characters: an unmatched leading quote must not swallow later lines,
+// quotes must not merge lines, and fields are printed unchanged.
+const QUOTES: &str = "tests/inputs/quotes.tsv";
+
+#[test]
+fn quotes_tsv_f1() -> Result<()> {
+    run(&[QUOTES, "-f", "1"], "tests/expected/quotes.tsv.f1.out")
+}
+
+#[test]
+fn quotes_tsv_f2() -> Result<()> {
+    run(&[QUOTES, "-f", "2"], "tests/expected/quotes.tsv.f2.out")
+}
+
+#[test]
+fn quotes_tsv_f1_3() -> Result<()> {
+    run(&[QUOTES, "-f", "1-3"], "tests/expected/quotes.tsv.f1-3.out")
+}
+
+#[test]
+fn quotes_tsv_off_is_auto() -> Result<()> {
+    run(
+        &[QUOTES, "--quotes", "off", "-f", "1-3"],
+        "tests/expected/quotes.tsv.f1-3.out",
+    )
+}
+
+// --------------------------------------------------
+fn run_str(args: &[&str], expected: &str) -> Result<()> {
+    Command::cargo_bin(PRG)?
+        .args(args)
+        .assert()
+        .success()
+        .stdout(expected.to_string());
+    Ok(())
+}
+
+#[test]
+fn quotes_on_tsv() -> Result<()> {
+    // Quoted fields may contain the delimiter and line breaks.
+    let quoted = "tests/inputs/quoted.tsv";
+    run_str(&[quoted, "--quotes", "on", "-f", "2"], "c\nz\n")?;
+    run_str(
+        &[quoted, "--quotes", "on", "-f", "1"],
+        "\"a\tb\"\n\"x\ny\"\n",
+    )
+}
+
+#[test]
+fn quotes_off_csv() -> Result<()> {
+    run(
+        &["tests/inputs/books.csv", "-d", ",", "-f", "3", "--quotes", "off"],
+        "tests/expected/books.csv.f3.quotes-off.out",
+    )
+}
+
+#[test]
+fn ragged_rows() -> Result<()> {
+    // Rows with different numbers of fields, as cut allows.
+    Command::cargo_bin(PRG)?
+        .args(["-f", "3"])
+        .write_stdin("a\tb\tc\nd\te\nf\tg\th\n")
+        .assert()
+        .success()
+        .stdout("c\n\nh\n");
+    Ok(())
+}
+
+#[test]
+fn dies_unclosed_quote() -> Result<()> {
+    dies(
+        &["tests/inputs/unclosed.csv", "-d", ",", "-f", "1"],
+        "tests/inputs/unclosed.csv: unclosed quote starting on line 2",
+    )
+}
+
+#[test]
+fn dies_bad_quotes_value() -> Result<()> {
+    dies(
+        &[CSV, "-f", "1", "--quotes", "maybe"],
+        "invalid value 'maybe' for '--quotes <MODE>'",
+    )
+}

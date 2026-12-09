@@ -1,10 +1,10 @@
 use anyhow::{anyhow, bail, Result};
-use clap::Parser;
-use csv::{ReaderBuilder, StringRecord, WriterBuilder};
+use clap::{Parser, ValueEnum};
+use csv::{QuoteStyle, ReaderBuilder, StringRecord, WriterBuilder};
 use regex::Regex;
 use std::{
     fs::File,
-    io::{self, BufRead, BufReader},
+    io::{self, BufRead, BufReader, Read, Write},
     num::NonZeroUsize,
     ops::Range,
 };
@@ -25,8 +25,30 @@ struct Args {
     #[arg(short, long, value_name = "OUTPUT_DELIMITER")]
     output_delimiter: Option<String>,
 
+    /// Quoting for --fields: auto, on, off
+    ///
+    /// "on" follows CSV quoting rules, so a quoted field may contain the
+    /// delimiter or a line break. "off" treats quotes as ordinary
+    /// characters, like cut. "auto" is "on" for a comma delimiter and
+    /// "off" for any other.
+    #[arg(
+        long,
+        value_enum,
+        value_name = "MODE",
+        default_value_t = Quotes::Auto,
+        hide_possible_values = true
+    )]
+    quotes: Quotes,
+
     #[command(flatten)]
     extract: ArgsExtract,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum Quotes {
+    Auto,
+    On,
+    Off,
 }
 
 #[derive(Debug, clap::Args)]
@@ -71,6 +93,12 @@ fn run(args: Args) -> Result<()> {
         .transpose()?
         .unwrap_or(delimiter);
 
+    let quoting = match args.quotes {
+        Quotes::On => true,
+        Quotes::Off => false,
+        Quotes::Auto => delimiter == b',',
+    };
+
     let extract = if let Some(fields) =
         args.extract.fields.map(parse_pos).transpose()?
     {
@@ -95,16 +123,52 @@ fn run(args: Args) -> Result<()> {
                     let mut reader = ReaderBuilder::new()
                         .delimiter(delimiter)
                         .has_headers(false)
-                        .from_reader(file);
+                        // Allow rows with different numbers of fields,
+                        // as cut does.
+                        .flexible(true)
+                        .quoting(quoting)
+                        .from_reader(QuoteCheck::new(file, delimiter));
 
-                    let mut wtr = WriterBuilder::new()
-                        .delimiter(output_delimiter)
-                        .from_writer(io::stdout());
+                    if quoting {
+                        // Write CSV, quoting fields where needed.
+                        let mut wtr = WriterBuilder::new()
+                            .flexible(true)
+                            .delimiter(output_delimiter)
+                            .quote_style(QuoteStyle::Necessary)
+                            .from_writer(io::stdout());
 
-                    for record in reader.records() {
-                        wtr.write_record(extract_fields(
-                            &record?, field_pos,
-                        ))?;
+                        for record in reader.records() {
+                            wtr.write_record(extract_fields(
+                                &record?, field_pos,
+                            ))?;
+                        }
+                        wtr.flush()?;
+
+                        // The csv crate silently treats everything after
+                        // an unclosed quote as one field, so report it.
+                        if let Some(line) = reader.get_ref().unclosed_quote()
+                        {
+                            bail!(
+                                "{filename}: unclosed quote starting \
+                                on line {line}"
+                            );
+                        }
+                    } else {
+                        // Write each field exactly as read, like cut. (The
+                        // csv writer would print an empty selection as "".)
+                        let mut out = io::BufWriter::new(io::stdout().lock());
+                        for record in reader.records() {
+                            let record = record?;
+                            let fields = extract_fields(&record, field_pos);
+                            for (i, field) in fields.iter().enumerate() {
+                                if i > 0 {
+                                    out.write_all(&[output_delimiter])?;
+                                }
+                                out.write_all(field.as_bytes())?;
+                            }
+                            out.write_all(b"\n")?;
+                        }
+                        out.flush()?;
                     }
                 }
                 Extract::Bytes(byte_pos) => {
@@ -122,6 +186,76 @@ fn run(args: Args) -> Result<()> {
     }
 
     Ok(())
+}
+
+// --------------------------------------------------
+/// Passes input through unchanged while tracking CSV quoting, so that an
+/// unclosed quote can be reported once the input is exhausted. Follows the
+/// csv crate's rules: a quote opens a quoted field only at the start of a
+/// field, "" inside a quoted field is a literal quote, and \r, \n, or
+/// \r\n end a record.
+struct QuoteCheck<R> {
+    inner: R,
+    delimiter: u8,
+    state: QuoteState,
+    line: usize,
+    open_line: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum QuoteState {
+    FieldStart,
+    Unquoted,
+    Quoted,
+    QuoteInQuoted,
+}
+
+impl<R> QuoteCheck<R> {
+    fn new(inner: R, delimiter: u8) -> Self {
+        QuoteCheck {
+            inner,
+            delimiter,
+            state: QuoteState::FieldStart,
+            line: 1,
+            open_line: 0,
+        }
+    }
+
+    /// The line where an unclosed quote started, if the input read so far
+    /// ends inside a quoted field.
+    fn unclosed_quote(&self) -> Option<usize> {
+        (self.state == QuoteState::Quoted).then_some(self.open_line)
+    }
+
+    fn scan(&mut self, bytes: &[u8]) {
+        use QuoteState::*;
+        for &byte in bytes {
+            let ends_field =
+                byte == self.delimiter || byte == b'\n' || byte == b'\r';
+            self.state = match (self.state, byte) {
+                (FieldStart, b'"') => {
+                    self.open_line = self.line;
+                    Quoted
+                }
+                (Quoted, b'"') => QuoteInQuoted,
+                (Quoted, _) => Quoted,
+                (QuoteInQuoted, b'"') => Quoted,
+                (_, _) if ends_field => FieldStart,
+                (_, _) => Unquoted,
+            };
+            if byte == b'\n' {
+                self.line += 1;
+            }
+        }
+    }
+}
+
+impl<R: Read> Read for QuoteCheck<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let num_read = self.inner.read(buf)?;
+        self.scan(&buf[..num_read]);
+        Ok(num_read)
+    }
 }
 
 // --------------------------------------------------
@@ -224,10 +358,41 @@ fn extract_chars(line: &str, char_pos: &[Range<usize>]) -> String {
 mod unit_tests {
     use super::{
         extract_bytes, extract_chars, extract_fields, parse_delimiter,
-        parse_pos,
+        parse_pos, QuoteCheck,
     };
     use csv::StringRecord;
     use pretty_assertions::assert_eq;
+    use std::io::Read;
+
+    fn unclosed_quote(input: &str) -> Option<usize> {
+        let mut check = QuoteCheck::new(input.as_bytes(), b',');
+        let mut out = String::new();
+        check.read_to_string(&mut out).unwrap();
+        assert_eq!(out, input, "input must pass through unchanged");
+        check.unclosed_quote()
+    }
+
+    #[test]
+    fn test_quote_check() {
+        // Well-formed input
+        assert_eq!(unclosed_quote(""), None);
+        assert_eq!(unclosed_quote("a,b\nc,d\n"), None);
+        assert_eq!(unclosed_quote("\"a,b\",c\n"), None);
+        assert_eq!(unclosed_quote("\"a\nb\",c\n"), None);
+        assert_eq!(unclosed_quote("\"say \"\"hi\"\"\",x\n"), None);
+        assert_eq!(unclosed_quote("\"\",x\n"), None);
+        assert_eq!(unclosed_quote("\"a\""), None);
+
+        // A quote after the start of a field is an ordinary character
+        assert_eq!(unclosed_quote("12\" vinyl,$20\n"), None);
+        assert_eq!(unclosed_quote("a,b\"\n"), None);
+
+        // Unclosed quotes report the line they opened on
+        assert_eq!(unclosed_quote("\"a,b\n"), Some(1));
+        assert_eq!(unclosed_quote("x,y\nz,\"a\nb\nc\n"), Some(2));
+        assert_eq!(unclosed_quote("x\r\n\"a\r\n"), Some(2));
+        assert_eq!(unclosed_quote("\"a\"\"\n"), Some(1));
+    }
 
     #[test]
     fn test_parse_pos() {

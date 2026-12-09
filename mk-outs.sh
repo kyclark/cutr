@@ -25,3 +25,12 @@ for POS in 1 2 8 1-2 2-3 1-8; do
 done
 
 echo -e "AA\nÉÉ\nSS\nJJ" > "$OUT_DIR/books.c1,1.out"
+
+# Quotes are ordinary characters for tab-delimited input (--quotes auto)
+QUOTES="tests/inputs/quotes.tsv"
+for FLD in 1 2 1-3; do
+    cut -f $FLD $QUOTES > "$OUT_DIR/$(basename $QUOTES).f${FLD}.out"
+done
+
+# --quotes off treats a quoted CSV field like cut does
+cut -d , -f 3 tests/inputs/books.csv > "$OUT_DIR/books.csv.f3.quotes-off.out"

@@ -14,10 +14,11 @@ Arguments:
 Options:
   -d, --delimiter <DELIMITER>                Field delimiter [default: "\t"]
   -o, --output-delimiter <OUTPUT_DELIMITER>  Field delimiter
+      --quotes <MODE>                        Quoting for --fields: auto, on, off [default: auto]
   -f, --fields <FIELDS>                      Selected fields
   -b, --bytes <BYTES>                        Selected bytes
   -c, --chars <CHARS>                        Selected chars
-  -h, --help                                 Print help
+  -h, --help                                 Print help (see more with '--help')
   -V, --version                              Print version
 ```
 
@@ -85,6 +86,36 @@ Year	Author
 1952	Samuel Beckett
 1870	Jules Verne
 ```
+
+## Quotes
+
+CSV quoting is what lets `cutr` keep "20,000 Leagues Under the Sea" in one field, but most tab-delimited files do not use quoting, and a `"` there is just a character (e.g., `12" vinyl`).
+Applying CSV rules to such a file would silently merge lines or swallow the rest of the file at a stray quote.
+The `--quotes` option controls this for `--fields`:
+
+* `auto` (the default): `on` when the delimiter is a comma, otherwise `off`.
+* `on`: CSV rules. A field that starts with `"` may contain the delimiter and line breaks, and output fields are quoted where needed. An unclosed quote is an error.
+* `off`: quotes are ordinary characters, and every field is printed exactly as read, as `cut` does.
+
+For example, with the default tab delimiter, quotes are left alone:
+
+```
+$ cat -t tests/inputs/quotes.tsv
+"say hi^Ithere
+12" vinyl^I$20^Iextra
+say "hi"^Iagain
+"a^Ib
+c^Id"^Ie
+
+$ cutr -f 2 tests/inputs/quotes.tsv
+there
+$20
+again
+b
+d"
+```
+
+Use `--quotes on` for tab-delimited files that do quote fields, and `--quotes off` to treat a CSV file the way `cut` would.
 
 ## TODO
 
