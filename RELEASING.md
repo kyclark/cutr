@@ -1,24 +1,27 @@
 # Releasing cutr
 
-cutr is published on crates.io (`cargo install cutr`). Pushing a
+cutr is published on crates.io (`cargo install cutr`), with prebuilt
+binaries on each GitHub release for people without Rust. Pushing a
 `vX.Y.Z` tag runs `.github/workflows/release.yml`, which:
 
 1. checks that the tag matches the version in `Cargo.toml` and that
    `CHANGELOG.md` has an entry for it (`.github/check-version.sh`),
 2. runs CI (`ci.yml`: formatting, tests, clippy, and `cargo install
    --locked` on Linux, macOS, and Windows),
-3. publishes to crates.io, and
-4. creates the GitHub release, with notes copied from `CHANGELOG.md`.
+3. publishes to crates.io,
+4. creates the GitHub release, with notes copied from `CHANGELOG.md`,
+   and attaches binaries for Linux (x86_64), macOS (Intel and Apple
+   Silicon), and Windows (x86_64).
 
-Each step runs only if the ones before it succeed, so a failed check or
-test publishes nothing. Commits to `main` publish nothing.
+Each step runs only if the ones before it succeed, so a failed check
+or test publishes nothing. Commits to `main` publish nothing.
 
 ## One-time setup: crates.io trusted publishing
 
 The workflow has no stored crates.io token. It uses trusted publishing:
-crates.io accepts a short-lived token from GitHub for this repository and
-workflow only. On crates.io, open cutr → Settings → Trusted Publishing,
-and add a GitHub publisher with:
+crates.io accepts a short-lived token from GitHub for this repository
+and workflow only. On crates.io, open cutr → Settings → Trusted
+Publishing, and add a GitHub publisher with:
 
 - Repository owner: `kyclark`
 - Repository name: `cutr`
@@ -47,16 +50,16 @@ this entry is updated.
    `main`.
 5. Watch the run at https://github.com/kyclark/cutr/actions (or
    `gh run list`). When it succeeds, https://crates.io/crates/cutr shows
-   the new version and the GitHub release exists.
+   the new version, and the GitHub release has four binaries attached.
 6. Check what users get: `cargo install cutr` and `cutr --version`.
 
 ## If something goes wrong
 
 - **A version can never be re-uploaded to crates.io**, even if yanked.
-  Fix the problem and release the next version. A broken version can be
-  yanked (`cargo yank --version X.Y.Z`, or on crates.io under the crate's
-  versions) so new installs skip it. `cargo yank` needs an API token
-  with the yank scope; a publish-only token is refused.
+  Fix the problem and release the next version. A broken version can
+  be yanked (`cargo yank --version X.Y.Z`, or on crates.io under the
+  crate's versions) so new installs skip it. `cargo yank` needs an API
+  token with the yank scope; a publish-only token is refused.
 - **The check fails** (tag does not match): delete the tag, fix
   `Cargo.toml` or `CHANGELOG.md`, and tag again. Nothing was published.
   ```
@@ -64,15 +67,14 @@ this entry is updated.
   ```
 - **macOS jobs cancelled with "not acquired by Runner ... capacity
   constraints"**: GitHub had no macOS runner free. Re-run only the
-  failed jobs; publishing continues once they pass:
+  failed jobs; the rest continues once they pass:
   ```
   gh run rerun <run-id> --failed
   ```
 - **Publishing fails with an authentication error**: check the trusted
   publisher entry above.
-- **Publishing succeeded but the GitHub release failed**: re-run the
-  failed job (`gh run rerun <run-id> --failed`); crates.io is not
-  touched again.
+- **Publishing succeeded but the GitHub release or a binary failed**:
+  re-run the failed jobs.
 - **Publishing by hand**: `cargo publish` still works from a clean
   checkout of the tag, with your own crates.io token.
 
