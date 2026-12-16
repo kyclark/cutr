@@ -7,7 +7,9 @@ binaries on each GitHub release for people without Rust. Pushing a
 1. checks that the tag matches the version in `Cargo.toml` and that
    `CHANGELOG.md` has an entry for it (`.github/check-version.sh`),
 2. runs CI (`ci.yml`: formatting, tests, clippy, and `cargo install
-   --locked` on Linux, macOS, and Windows),
+   --locked` on Linux and Windows; macOS is left out here because its
+   runners are often scarce, but CI tests it on every push and pull
+   request, so check that `main` passed on macOS before tagging),
 3. publishes to crates.io,
 4. creates the GitHub release, with notes copied from `CHANGELOG.md`,
    and attaches binaries for Linux (x86_64), macOS (Intel and Apple
