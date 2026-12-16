@@ -1,7 +1,7 @@
 # Publishes a release when a vX.Y.Z tag is pushed:
 #
 #   1. check that the tag matches Cargo.toml and CHANGELOG.md
-#   2. run CI (ci.yml) on Linux, macOS, and Windows
+#   2. run CI (ci.yml) on Linux and Windows
 #   3. publish to crates.io
 #   4. create the GitHub release (notes from CHANGELOG.md) and attach
 #      prebuilt binaries (github-release.yml)
@@ -26,9 +26,14 @@ jobs:
       - name: Tag matches Cargo.toml and CHANGELOG.md
         run: .github/check-version.sh "${GITHUB_REF_NAME#v}"
 
+  # macOS runners are often scarce, and a queued macOS job would hold up
+  # the release. macOS is still tested by CI on every push and pull
+  # request, and the macOS binaries are built after publishing.
   ci:
     needs: check-version
     uses: ./.github/workflows/ci.yml
+    with:
+      os: '["ubuntu-latest", "windows-latest"]'
 
   publish:
     needs: ci

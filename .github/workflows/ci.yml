@@ -12,8 +12,13 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
-  # release.yml runs this before publishing.
+  # release.yml runs this before publishing, without macOS (see there).
   workflow_call:
+    inputs:
+      os:
+        description: JSON list of runners for the test job
+        type: string
+        default: '["ubuntu-latest", "macos-latest", "windows-latest"]'
   schedule:
     - cron: "0 12 1 * *"
 
@@ -38,7 +43,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # All three unless a caller (release.yml) passes a shorter list.
+        # Pushes and pull requests have no inputs, so they get all three.
+        os: ${{ fromJSON(inputs.os || '["ubuntu-latest", "macos-latest", "windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
